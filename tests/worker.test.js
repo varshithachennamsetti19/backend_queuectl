@@ -114,16 +114,18 @@ test('worker.js - recoverStaleJobs resets stuck processing jobs with old heartbe
 test('worker.js - getWorkersDashboard returns active worker metrics and telemetry', () => {
   cleanup();
 
-  const { getWorkersDashboard, claimNextJob, registerWorker } = require('../src/worker');
+  const { getWorkersDashboard, claimNextJob, registerWorker, executeJob } = require('../src/worker');
   registerWorker('worker-dash-1', 1234, TEST_STORE_PATH);
   enqueueJob('{"id":"dash-job-1","command":"echo 1"}', TEST_STORE_PATH);
-  claimNextJob('worker-dash-1', TEST_STORE_PATH);
+  const claimed = claimNextJob('worker-dash-1', TEST_STORE_PATH);
 
-  const dashboard = getWorkersDashboard(TEST_STORE_PATH);
-  assert.strictEqual(dashboard.length, 1);
-  assert.strictEqual(dashboard[0]['Worker ID'], 'worker-dash-1');
-  assert.strictEqual(dashboard[0]['Status'], 'BUSY');
-  assert.strictEqual(dashboard[0]['Current Job'], 'dash-job-1');
-
-  cleanup();
+  executeJob(claimed, 'worker-dash-1', TEST_STORE_PATH, (err, res) => {
+    assert.strictEqual(res.status, 'completed');
+    const dashboard = getWorkersDashboard(TEST_STORE_PATH);
+    assert.strictEqual(dashboard.length, 1);
+    assert.strictEqual(dashboard[0]['Worker ID'], 'worker-dash-1');
+    assert.strictEqual(dashboard[0]['Status'], 'IDLE');
+    assert.strictEqual(dashboard[0]['Jobs Completed'], 1);
+    cleanup();
+  });
 });

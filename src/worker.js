@@ -70,39 +70,66 @@ function registerWorker(workerId, pid, overridePath) {
     withLock((store, save) => {
       store.workers = store.workers || [];
       const nowIso = new Date().toISOString();
-      const existingIdx = store.workers.findIndex(w => w.id === workerId);
+      const existing = store.workers.find(w => w.id === workerId);
 
       const memoryRss = process.memoryUsage().rss;
       const cpuUsage = process.cpuUsage();
       const cpuMs = Math.round((cpuUsage.user + cpuUsage.system) / 1000);
 
-      const workerData = {
-        id: workerId,
-        pid: pid,
-        status: 'IDLE',
-        current_job_id: null,
-        jobs_completed: 0,
-        jobs_failed: 0,
-        retries_executed: 0,
-        poll_count: 0,
-        max_runtime_ms: 0,
-        current_runtime_ms: 0,
-        started_at: nowIso,
-        heartbeated_at: nowIso,
-        cpu_time_ms: cpuMs,
-        memory_bytes: memoryRss,
-        total_execution_time_ms: 0,
-        idle_start_time: nowIso
-      };
-
-      if (existingIdx !== -1) {
-        store.workers[existingIdx] = { ...store.workers[existingIdx], ...workerData };
+      if (existing) {
+        existing.pid = pid;
+        existing.heartbeated_at = nowIso;
+        existing.cpu_time_ms = cpuMs;
+        existing.memory_bytes = memoryRss;
       } else {
-        store.workers.push(workerData);
+        store.workers.push({
+          id: workerId,
+          pid: pid,
+          status: 'IDLE',
+          current_job_id: null,
+          jobs_completed: 0,
+          jobs_failed: 0,
+          retries_executed: 0,
+          poll_count: 0,
+          max_runtime_ms: 0,
+          current_runtime_ms: 0,
+          started_at: nowIso,
+          heartbeated_at: nowIso,
+          cpu_time_ms: cpuMs,
+          memory_bytes: memoryRss,
+          total_execution_time_ms: 0,
+          idle_start_time: nowIso
+        });
       }
       save(store);
     }, overridePath);
   } catch (err) {}
+}
+
+/**
+ * Helper to update worker metrics in-place on store object.
+ */
+function updateWorkerMetricsInStore(store, workerId, durationMs, isSuccess, isRetry) {
+  if (!store || !store.workers) return;
+  const w = store.workers.find(x => x.id === workerId);
+  if (w) {
+    const nowIso = new Date().toISOString();
+    if (isSuccess) {
+      w.jobs_completed = (w.jobs_completed || 0) + 1;
+    } else {
+      w.jobs_failed = (w.jobs_failed || 0) + 1;
+    }
+    if (isRetry) {
+      w.retries_executed = (w.retries_executed || 0) + 1;
+    }
+    w.total_execution_time_ms = (w.total_execution_time_ms || 0) + durationMs;
+    w.max_runtime_ms = Math.max(w.max_runtime_ms || 0, durationMs);
+    w.current_runtime_ms = 0;
+    w.current_job_id = null;
+    w.status = 'IDLE';
+    w.idle_start_time = nowIso;
+    w.heartbeated_at = nowIso;
+  }
 }
 
 /**
@@ -134,32 +161,13 @@ function updateWorkerTelemetry(workerId, status, currentJobId, overridePath) {
 }
 
 /**
- * Records execution statistics when a worker finishes a job.
+ * Standalone helper to record execution statistics when a worker finishes a job.
  */
 function recordWorkerMetrics(workerId, durationMs, isSuccess, isRetry, overridePath) {
   try {
     withLock((store, save) => {
-      store.workers = store.workers || [];
-      const w = store.workers.find(x => x.id === workerId);
-      if (w) {
-        const nowIso = new Date().toISOString();
-        if (isSuccess) {
-          w.jobs_completed = (w.jobs_completed || 0) + 1;
-        } else {
-          w.jobs_failed = (w.jobs_failed || 0) + 1;
-        }
-        if (isRetry) {
-          w.retries_executed = (w.retries_executed || 0) + 1;
-        }
-        w.total_execution_time_ms = (w.total_execution_time_ms || 0) + durationMs;
-        w.max_runtime_ms = Math.max(w.max_runtime_ms || 0, durationMs);
-        w.current_runtime_ms = 0;
-        w.current_job_id = null;
-        w.status = 'IDLE';
-        w.idle_start_time = nowIso;
-        w.heartbeated_at = nowIso;
-        save(store);
-      }
+      updateWorkerMetricsInStore(store, workerId, durationMs, isSuccess, isRetry);
+      save(store);
     }, overridePath);
   } catch (err) {}
 }
@@ -330,8 +338,8 @@ function executeJob(job, workerId, overridePath, onComplete) {
           duration_ms: durationMs,
           details: `Executed successfully in ${durationMs}ms.`
         });
+        updateWorkerMetricsInStore(store, workerId, durationMs, true, job.attempts > 1);
         save(store);
-        recordWorkerMetrics(workerId, durationMs, true, job.attempts > 1, overridePath);
         onComplete(null, { job: formatJob(j), status: 'completed' });
       } else {
         const exitCode = error.code !== undefined ? error.code : 1;
@@ -339,7 +347,7 @@ function executeJob(job, workerId, overridePath, onComplete) {
         const attempts = j.attempts;
         const maxRetries = j.max_retries;
 
-        recordWorkerMetrics(workerId, durationMs, false, job.attempts > 1, overridePath);
+        updateWorkerMetricsInStore(store, workerId, durationMs, false, job.attempts > 1);
 
         if (attempts >= maxRetries) {
           j.state = 'dead';
