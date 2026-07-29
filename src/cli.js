@@ -37,10 +37,10 @@ const colors = {
 
 function formatStatusIcon(status) {
   const s = String(status).toUpperCase();
-  if (s.includes('BUSY')) return colors.yellow(`⚡ BUSY`);
-  if (s.includes('IDLE')) return colors.green(`🟢 IDLE`);
-  if (s.includes('ZOMBIE') || s.includes('STALE')) return colors.yellow(`🟠 ZOMBIE`);
-  if (s.includes('DEAD')) return colors.red(`💀 DEAD`);
+  if (s.includes('BUSY')) return '⚡ BUSY';
+  if (s.includes('IDLE')) return '🟢 IDLE';
+  if (s.includes('ZOMBIE') || s.includes('STALE')) return '🟠 ZOMBIE';
+  if (s.includes('DEAD')) return '💀 DEAD';
   return status;
 }
 
